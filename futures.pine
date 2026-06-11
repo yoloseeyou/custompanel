@@ -1,0 +1,107 @@
+//@version=5
+// ===============================================================================
+// SeeYouLab 黄金250日年化风控大看板 v3.3 (极客终极修正版)
+// ===============================================================================
+// 🔧 v3.3 新增指标 (2026-06-11)：
+// 1. 新增日收益率 (Daily Simple Return): (close - close[1]) / close[1]，红涨绿跌柱状图。
+// 2. 新增N日滚动波动率: 日收益率的标准差（ta.stdev，N-1 贝塞尔修正），紫色折线。
+// 3. 表格面板扩展至6行，涵盖全部风险指标。
+// ===============================================================================
+// 📜 v3.2 修复补丁：
+// 1. 修复 var table 初始化位置Bug。
+// 2. 新增"当前距250日高点跌幅"表格行。
+// 3. max_bars_back 5000→1000。
+// 4. 输入参数新增 tooltip。
+// ===============================================================================
+indicator("期货指标看板", overlay=false, precision=2, max_bars_back=1000)
+
+// ==========================================
+// 1. 前端可调节参数输入面板 (UI Component)
+// ==========================================
+drawdown_len = input.int(250, title="最大回撤统计周期 (天)", minval=10, tooltip="用于计算滚动最大回撤的历史窗口长度，默认250个交易日（约1年）")
+atr_len      = input.int(250, title="ATR 统计周期 (天)", minval=10, tooltip="用于计算平均真实波幅(ATR)的历史窗口长度，默认250个交易日（约1年）")
+atr_short_len = input.int(20, title="ATR 短期统计周期 (天)", minval=5, tooltip="用于计算短期平均真实波幅(ATR)的历史窗口长度，默认20个交易日（约1个月）")
+vol_len      = input.int(250, title="波动率统计周期 (天)", minval=20, tooltip="用于计算日收益率标准差的回溯窗口，默认250个交易日（约1年），使用 N-1 贝塞尔修正")
+// 指标显隐开关 (Show/Hide Toggles)
+show_baseline     = input.bool(true, title="显示零轴基准线")
+show_drawdown     = input.bool(true, title="显示250日最大回撤")
+show_atr_250      = input.bool(true, title="显示ATR % 250")
+show_atr_20       = input.bool(true, title="显示ATR % 20")
+show_daily_return = input.bool(true, title="显示日收益率")
+show_volatility   = input.bool(true, title="显示N日滚动波动率")
+show_table        = input.bool(true, title="显示数据面板 (表格)")
+// ==========================================
+// 2. 核心算法引擎 A：250日真实最大回撤 % (Rolling Max Drawdown)
+// ==========================================
+// 算法逻辑：
+// 1. ta.highest(high, drawdown_len) 动态抓取过去250天的最高峰值
+// 2. 计算当前收盘价距离这个最高峰值的实时跌幅百分比
+// 3. 再次通过 ta.highest 锁定这250天内曾经发生过的最极端、最绝望的跌幅极大值
+historical_highest = ta.highest(high, drawdown_len)
+current_drop_pct   = ((historical_highest - close) / historical_highest) * 100
+max_drawdown_percent = ta.highest(current_drop_pct, drawdown_len)
+
+// ==========================================
+// 3. 核心算法引擎 B：ATR % 双周期 (长期250日 + 短期20日 相对波动率比率)
+// ==========================================
+// 算法逻辑：原生ATR输出的是绝对美金点数，除以当前价格转换为相对比例，才能跨越牛熊横向对比。
+// 长期ATR% (250日)：反映年度级别的波动率结构，适合判断宏观波动区间。
+raw_atr = ta.atr(atr_len)
+atr_percent = (raw_atr / close) * 100
+// 短期ATR% (20日)：反映近期一个月的波动率脉冲，适合捕捉短期波动突变信号。
+raw_atr_20 = ta.atr(atr_short_len)
+atr_percent_20 = (raw_atr_20 / close) * 100
+
+// ==========================================
+// 4. 核心算法引擎 C：日收益率 + N日滚动波动率
+// ==========================================
+// 日收益率 (Simple Return): R_t = (P_t - P_{t-1}) / P_{t-1}，反映每日价格变动幅度。
+daily_return = (close - close[1]) / close[1] * 100
+// N日滚动波动率: 日收益率的标准差。ta.stdev 默认使用样本标准差（分母 N-1 贝塞尔修正）。
+// σ_daily = sqrt( Σ(R_t - R̄)² / (N-1) )，衡量收益率的离散程度即风险水平。
+daily_volatility = ta.stdev(daily_return, vol_len)
+
+// ==========================================
+// 5. 像素级数据图表渲染 (Renderer)
+// ==========================================
+// 黄金分割线：画一条 0 基准线
+plot(0, title="零轴基准线", color=color.gray, style=plot.style_line, display=show_baseline ? display.all : display.none)
+
+// 渲染组件 1：250日最大回撤 % (用厚重的红色半透明地毯覆盖，展示极端风险边界)
+plot_dd = plot(max_drawdown_percent, title="250日最大回撤 %", color=color.red, linewidth=3, display=show_drawdown ? display.all : display.none)
+plot_zero = plot(0, display=display.none)
+fill(plot_zero, plot_dd, color=color.new(color.red, 88), title="历史回撤风险区阴影", display=show_drawdown ? display.all : display.none)
+
+// 渲染组件 2：ATR % 250 (用闪烁的金黄色柱状图，渲染当下的相对波动率)
+atr_avg = ta.sma(atr_percent, 20)
+atr_color = atr_percent > atr_avg ? color.new(color.orange, 30) : color.new(color.yellow, 50)
+plot(atr_percent, title="ATR % 250", color=atr_color, style=plot.style_line, linewidth=2, display=show_atr_250 ? display.all : display.none)
+
+// 渲染组件 3：ATR % 20 (用蓝色细线渲染短期波动率，用于捕捉近期波动突变)
+plot(atr_percent_20, title="ATR % 20", color=color.new(color.blue, 20), style=plot.style_line, linewidth=2, display=show_atr_20 ? display.all : display.none)
+
+// 渲染组件 4：日收益率 % (红涨绿跌折线图，正收益绿色、负收益红色)
+daily_return_color = daily_return >= 0 ? color.new(color.green, 30) : color.new(color.red, 30)
+plot(daily_return, title="日收益率 %", color=daily_return_color, style=plot.style_line, linewidth=2, display=show_daily_return ? display.all : display.none)
+
+// 渲染组件 5：N日滚动波动率 % (紫色折线，展示收益率的离散程度/风险水平)
+plot(daily_volatility, title="波动率 % (N日)", color=color.new(color.purple, 0), style=plot.style_line, linewidth=2, display=show_volatility ? display.all : display.none)
+
+// ==========================================
+// 6. 状态机动态标签输出 (Status Tooltip Panel)
+// ==========================================
+var table info_table = table.new(position = position.top_right, columns = 2, rows = 6, bgcolor=color.new(color.black, 15), border_width=1, border_color=color.gray)
+
+if show_table and barstate.islast
+    table.cell(info_table, 0, 0, "ATR % (250日波幅比)", text_color=color.yellow, text_size=size.normal)
+    table.cell(info_table, 1, 0, str.tostring(atr_percent, "#.##") + "%", text_color=color.yellow, text_size=size.normal)
+    table.cell(info_table, 0, 1, "250日真实最大回撤", text_color=color.red, text_size=size.normal)
+    table.cell(info_table, 1, 1, str.tostring(max_drawdown_percent, "#.##") + "%", text_color=color.red, text_size=size.normal)
+    table.cell(info_table, 0, 2, "当前距250日高点跌幅", text_color=color.orange, text_size=size.normal)
+    table.cell(info_table, 1, 2, str.tostring(current_drop_pct, "#.##") + "%", text_color=color.orange, text_size=size.normal)
+    table.cell(info_table, 0, 3, "ATR % (20日波幅比)", text_color=color.new(color.blue, 0), text_size=size.normal)
+    table.cell(info_table, 1, 3, str.tostring(atr_percent_20, "#.##") + "%", text_color=color.new(color.blue, 0), text_size=size.normal)
+    table.cell(info_table, 0, 4, "日收益率 %", text_color=color.white, text_size=size.normal)
+    table.cell(info_table, 1, 4, str.tostring(daily_return, "#.##") + "%", text_color=daily_return >= 0 ? color.green : color.red, text_size=size.normal)
+    table.cell(info_table, 0, 5, "波动率 % (N日)", text_color=color.new(color.purple, 0), text_size=size.normal)
+    table.cell(info_table, 1, 5, str.tostring(daily_volatility, "#.##") + "%", text_color=color.new(color.purple, 0), text_size=size.normal)
