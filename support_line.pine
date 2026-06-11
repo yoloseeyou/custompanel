@@ -1,0 +1,29 @@
+//@version=5
+// ===============================================================================
+// SeeYouLab 期货风控大看板 v4.0 — ATR 动态支撑线 (主图叠加)
+// ===============================================================================
+// 叠加在 K 线主图上的动态支撑线
+// 公式: support = high - multiplier × ta.atr(atr_period)
+// 默认: high - 3 × ta.atr(20)，随每日最高价与 ATR 实时变动
+//
+// 📐 配套脚本: futures.pine (副图风控指标面板)
+// ===============================================================================
+indicator("ATR动态支撑线", overlay=true, precision=2, max_bars_back=5000)
+
+// ==========================================
+// 可调节参数
+// ==========================================
+multiplier  = input.float(3.0, title="ATR 倍数", minval=0.5, step=0.5, tooltip="ATR 的乘数，默认 3 倍")
+atr_period  = input.int(20, title="ATR 周期", minval=5, tooltip="ATR 计算周期，默认 20")
+show_line   = input.bool(true, title="显示支撑线")
+
+// ==========================================
+// 核心算法
+// ==========================================
+atr_val = ta.atr(atr_period)
+support_line = high - multiplier * atr_val
+
+// ==========================================
+// 渲染
+// ==========================================
+plot(support_line, title="支撑线", color=color.new(color.green, 20), style=plot.style_line, linewidth=2, display=show_line ? display.all : display.none)

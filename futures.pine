@@ -1,19 +1,22 @@
 //@version=5
 // ===============================================================================
-// SeeYouLab 黄金250日年化风控大看板 v3.3 (极客终极修正版)
+// SeeYouLab 期货风控大看板 v4.0
 // ===============================================================================
-// 🔧 v3.3 新增指标 (2026-06-11)：
-// 1. 新增日收益率 (Daily Simple Return): (close - close[1]) / close[1]，红涨绿跌柱状图。
-// 2. 新增N日滚动波动率: 日收益率的标准差（ta.stdev，N-1 贝塞尔修正），紫色折线。
-// 3. 表格面板扩展至6行，涵盖全部风险指标。
+// 副图指标面板，集成 9 项风控数据 + 7 个显隐开关 + 实时表格
+//
+// 📊 指标清单:
+//   1. 距250日高点实时回撤 % — 红色折线+阴影
+//   2. ATR % 250 — 黄/橙折线（年化相对波幅）
+//   3. ATR % 20  — 蓝色折线（月度相对波幅）
+//   4. 日收益率 %  — 绿涨红跌折线
+//   5. N日滚动波动率 % — 紫色折线
+//   6. ATR日线 (20) — 青色折线（绝对点数）
+//   7. ATR周线 (14) — 粉色折线（绝对点数）
+//   8. 高位部署点 / 低位部署点 — 仅表格展示
+//
+// 📐 配套脚本: support_line.pine (主图 ATR 动态支撑线)
 // ===============================================================================
-// 📜 v3.2 修复补丁：
-// 1. 修复 var table 初始化位置Bug。
-// 2. 新增"当前距250日高点跌幅"表格行。
-// 3. max_bars_back 5000→1000。
-// 4. 输入参数新增 tooltip。
-// ===============================================================================
-indicator("期货指标看板", overlay=false, precision=2, max_bars_back=1000)
+indicator("期货指标看板", overlay=false, precision=2, max_bars_back=5000)
 
 // ==========================================
 // 1. 前端可调节参数输入面板 (UI Component)
@@ -30,16 +33,16 @@ show_atr_20       = input.bool(true, title="显示ATR % 20")
 show_daily_return = input.bool(true, title="显示日收益率")
 show_volatility   = input.bool(true, title="显示N日滚动波动率")
 show_table        = input.bool(true, title="显示数据面板 (表格)")
+show_atr_daily    = input.bool(true, title="显示ATR日线 (20)")
+show_atr_weekly   = input.bool(true, title="显示ATR周线 (14)")
 // ==========================================
-// 2. 核心算法引擎 A：250日真实最大回撤 % (Rolling Max Drawdown)
+// 2. 核心算法引擎 A：距250日高点实时回撤 %
 // ==========================================
 // 算法逻辑：
 // 1. ta.highest(high, drawdown_len) 动态抓取过去250天的最高峰值
-// 2. 计算当前收盘价距离这个最高峰值的实时跌幅百分比
-// 3. 再次通过 ta.highest 锁定这250天内曾经发生过的最极端、最绝望的跌幅极大值
+// 2. 计算当前收盘价距离这个最高峰值的实时跌幅百分比，随每日涨跌实时变动
 historical_highest = ta.highest(high, drawdown_len)
 current_drop_pct   = ((historical_highest - close) / historical_highest) * 100
-max_drawdown_percent = ta.highest(current_drop_pct, drawdown_len)
 
 // ==========================================
 // 3. 核心算法引擎 B：ATR % 双周期 (长期250日 + 短期20日 相对波动率比率)
@@ -62,15 +65,32 @@ daily_return = (close - close[1]) / close[1] * 100
 daily_volatility = ta.stdev(daily_return, vol_len)
 
 // ==========================================
-// 5. 像素级数据图表渲染 (Renderer)
+// 5. 核心算法引擎 D：ATR 波段部署点
+// ==========================================
+// 高位部署点: (1 + ATR%20 / 100 * 0.1) * high，基于20日ATR比率在今日最高价上方生成部署参考价
+// 低位部署点: (1 - ATR%20 / 100 * 0.1) * low，基于20日ATR比率在今日最低价下方生成部署参考价
+atr_deviation = atr_percent_20 / 100 * 0.1
+high_deploy = (1 + atr_deviation) * high
+low_deploy  = (1 - atr_deviation) * low
+
+// ==========================================
+// 6. 核心算法引擎 E：ATR 绝对点数 (日线 + 周线)
+// ==========================================
+// ATR日线: ta.atr(20)，20周期平均真实波幅，绝对价格点数
+atr_daily = ta.atr(20)
+// ATR周线: ta.atr(14)，14周期平均真实波幅，绝对价格点数
+atr_weekly = ta.atr(14)
+
+// ==========================================
+// 7. 像素级数据图表渲染 (Renderer)
 // ==========================================
 // 黄金分割线：画一条 0 基准线
 plot(0, title="零轴基准线", color=color.gray, style=plot.style_line, display=show_baseline ? display.all : display.none)
 
-// 渲染组件 1：250日最大回撤 % (用厚重的红色半透明地毯覆盖，展示极端风险边界)
-plot_dd = plot(max_drawdown_percent, title="250日最大回撤 %", color=color.red, linewidth=3, display=show_drawdown ? display.all : display.none)
+// 渲染组件 1：距250日高点实时回撤 % (红色半透明地毯，随每日涨跌实时变动)
+plot_dd = plot(current_drop_pct, title="距250日高点回撤 %", color=color.red, linewidth=3, display=show_drawdown ? display.all : display.none)
 plot_zero = plot(0, display=display.none)
-fill(plot_zero, plot_dd, color=color.new(color.red, 88), title="历史回撤风险区阴影", display=show_drawdown ? display.all : display.none)
+fill(plot_zero, plot_dd, color=color.new(color.red, 88), title="回撤风险区阴影", display=show_drawdown ? display.all : display.none)
 
 // 渲染组件 2：ATR % 250 (用闪烁的金黄色柱状图，渲染当下的相对波动率)
 atr_avg = ta.sma(atr_percent, 20)
@@ -87,21 +107,35 @@ plot(daily_return, title="日收益率 %", color=daily_return_color, style=plot.
 // 渲染组件 5：N日滚动波动率 % (紫色折线，展示收益率的离散程度/风险水平)
 plot(daily_volatility, title="波动率 % (N日)", color=color.new(color.purple, 0), style=plot.style_line, linewidth=2, display=show_volatility ? display.all : display.none)
 
+// 部署点仅表格展示，不渲染图表（避免绝对价格撑爆Y轴）
+
+// 渲染组件 6：ATR日线 (20) (青色折线，绝对价格点数)
+plot(atr_daily, title="ATR日线 (20)", color=color.new(color.aqua, 20), style=plot.style_line, linewidth=2, display=show_atr_daily ? display.all : display.none)
+
+// 渲染组件 7：ATR周线 (14) (粉色折线，绝对价格点数)
+plot(atr_weekly, title="ATR周线 (14)", color=color.new(color.fuchsia, 20), style=plot.style_line, linewidth=2, display=show_atr_weekly ? display.all : display.none)
+
 // ==========================================
-// 6. 状态机动态标签输出 (Status Tooltip Panel)
+// 8. 状态机动态标签输出 (Status Tooltip Panel)
 // ==========================================
-var table info_table = table.new(position = position.top_right, columns = 2, rows = 6, bgcolor=color.new(color.black, 15), border_width=1, border_color=color.gray)
+var table info_table = table.new(position = position.top_right, columns = 2, rows = 9, bgcolor=color.new(color.black, 15), border_width=1, border_color=color.gray)
 
 if show_table and barstate.islast
     table.cell(info_table, 0, 0, "ATR % (250日波幅比)", text_color=color.yellow, text_size=size.normal)
     table.cell(info_table, 1, 0, str.tostring(atr_percent, "#.##") + "%", text_color=color.yellow, text_size=size.normal)
-    table.cell(info_table, 0, 1, "250日真实最大回撤", text_color=color.red, text_size=size.normal)
-    table.cell(info_table, 1, 1, str.tostring(max_drawdown_percent, "#.##") + "%", text_color=color.red, text_size=size.normal)
-    table.cell(info_table, 0, 2, "当前距250日高点跌幅", text_color=color.orange, text_size=size.normal)
-    table.cell(info_table, 1, 2, str.tostring(current_drop_pct, "#.##") + "%", text_color=color.orange, text_size=size.normal)
-    table.cell(info_table, 0, 3, "ATR % (20日波幅比)", text_color=color.new(color.blue, 0), text_size=size.normal)
-    table.cell(info_table, 1, 3, str.tostring(atr_percent_20, "#.##") + "%", text_color=color.new(color.blue, 0), text_size=size.normal)
-    table.cell(info_table, 0, 4, "日收益率 %", text_color=color.white, text_size=size.normal)
-    table.cell(info_table, 1, 4, str.tostring(daily_return, "#.##") + "%", text_color=daily_return >= 0 ? color.green : color.red, text_size=size.normal)
-    table.cell(info_table, 0, 5, "波动率 % (N日)", text_color=color.new(color.purple, 0), text_size=size.normal)
-    table.cell(info_table, 1, 5, str.tostring(daily_volatility, "#.##") + "%", text_color=color.new(color.purple, 0), text_size=size.normal)
+    table.cell(info_table, 0, 1, "距250日高点跌幅", text_color=color.red, text_size=size.normal)
+    table.cell(info_table, 1, 1, str.tostring(current_drop_pct, "#.##") + "%", text_color=color.red, text_size=size.normal)
+    table.cell(info_table, 0, 2, "ATR % (20日波幅比)", text_color=color.new(color.blue, 0), text_size=size.normal)
+    table.cell(info_table, 1, 2, str.tostring(atr_percent_20, "#.##") + "%", text_color=color.new(color.blue, 0), text_size=size.normal)
+    table.cell(info_table, 0, 3, "日收益率 %", text_color=color.white, text_size=size.normal)
+    table.cell(info_table, 1, 3, str.tostring(daily_return, "#.##") + "%", text_color=daily_return >= 0 ? color.green : color.red, text_size=size.normal)
+    table.cell(info_table, 0, 4, "波动率 % (N日)", text_color=color.new(color.purple, 0), text_size=size.normal)
+    table.cell(info_table, 1, 4, str.tostring(daily_volatility, "#.##") + "%", text_color=color.new(color.purple, 0), text_size=size.normal)
+    table.cell(info_table, 0, 5, "ATR日线 (20)", text_color=color.new(color.aqua, 0), text_size=size.normal)
+    table.cell(info_table, 1, 5, str.tostring(atr_daily, "#.##"), text_color=color.new(color.aqua, 0), text_size=size.normal)
+    table.cell(info_table, 0, 6, "ATR周线 (14)", text_color=color.new(color.fuchsia, 0), text_size=size.normal)
+    table.cell(info_table, 1, 6, str.tostring(atr_weekly, "#.##"), text_color=color.new(color.fuchsia, 0), text_size=size.normal)
+    table.cell(info_table, 0, 7, "高位部署点", text_color=color.green, text_size=size.normal)
+    table.cell(info_table, 1, 7, str.tostring(high_deploy, "#.##"), text_color=color.green, text_size=size.normal)
+    table.cell(info_table, 0, 8, "低位部署点", text_color=color.red, text_size=size.normal)
+    table.cell(info_table, 1, 8, str.tostring(low_deploy, "#.##"), text_color=color.red, text_size=size.normal)
